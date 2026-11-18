@@ -65,7 +65,8 @@ get_summary(m::DynemaModel) = m.summary
 
 Extract the test statistic for every variant (the summary column named by
 [`get_stattype`](@ref): `z` (`t` with `small = true`) for a single tested
-term, `χ²` (`F` with `small = true`) for a joint test)
+term; for a joint test the Hotelling `F` by default (`χ²` with `hotelling = false`, or `F` with
+`small = true`))
 """
 get_stat(m::DynemaModel) = m.summary[:, get_stattype(m)]
 
@@ -109,8 +110,8 @@ get_time(m::DynemaModel) = m.time
 """
 `get_stattype(::Dynema.DynemaModel)`
 
-Extract statistic type: `z` or `χ²` (default), or `t` or `F` when the small-sample
-correction (`small = true`) is used
+Extract statistic type: `z` (single term) or the Hotelling `F` (joint test, default); `t` or `F` when the small-sample
+correction (`small = true`) is used; `χ²` for a joint test with `hotelling = false`
 """
 get_stattype(m::DynemaModel) = m.stattype
 

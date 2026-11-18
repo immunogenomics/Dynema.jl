@@ -223,6 +223,9 @@ function parse_commandline()
         "--small"
             help = "Apply a small-sample correction to ALL analytical and bootstrap results (default: off). With --small: the cluster-robust (donor-clustered) variance is inflated by G/(G-1) (G = number of donors), the statistic is rescaled accordingly, and p-values use Student's t with G-1 df for single-term tests (summary column 't' instead of 'z') or an F distribution with (q, G-1) df for joint tests (column 'F' instead of 'χ²'). Bootstrap statistics use the same correction (p_boot, being rank-based, is unaffected by the rescaling; p_boot_approx uses the t/F reference), and the reported standard errors (se, se_wald_<term>) include the same factor. Mirrors WildBootTests.jl's small = true. Recommended for cohorts with few donors."
             action = :store_true
+        "--no-hotelling"
+            help = "Disable the default finite-sample correction of multi-context (joint, q > 1) analytical p-values. By default (one-way donor clustering) the joint statistic is referred to an approximate-Hotelling F with constant df eta = G-1 (G = number of donors): F = chi2 (G-q) / (G q) ~ F(q, G-q), instead of chi2(q). The joint F is the same with and without --small (the small-sample variance scaling G/(G-1) is already contained in it; --small then only affects single-term tests and the bootstrap). The reported joint statistic is this Hotelling F (summary column 'F', also without --small); single-term tests, per-context p-values and p_boot are unaffected. Skipped automatically (with a warning) when G <= q. With --no-hotelling the plain chi2(q) (or, with --small, F(q, G-1)) reference is used."
+            action = :store_true
         "--betas"
             help = "Which variants to fit the unrestricted model for, attaching per-variant effect-size estimates as extra output columns (the score test itself never needs them): 'lead' (default) fits only the lead variant(s) -- smallest analytical p-value, including all exactly tied variants -- leaving the estimate columns empty for the rest; 'all' fits every variant (substantially slower); 'none' skips estimates entirely (fastest). Each estimate column also gets an se_wald_<term> column with its cluster-robust (CRVE) standard error at the unrestricted fit (a Wald-type SE, distinct from the null-fit score test behind z/t and p; small-sample corrected only with --small). Independently of --betas, every single-term test (main effect G, or a single-context interaction G & context) reports beta and se for every variant: the one-step estimate and CRVE SE from the null fit, with beta / se equal to the reported z (t with --small)."
             arg_type = String
@@ -778,6 +781,7 @@ function run_map(args; term_size = displaysize(stdout))
                     chr = g.chr,
                     percontext = args["per-context"],
                     small = args["small"],
+                    hotelling = args["no-hotelling"] ? false : nothing,
                 )
                 gene_pos === nothing || set_pos!(res, gene_pos)
 

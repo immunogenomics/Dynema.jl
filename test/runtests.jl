@@ -9,7 +9,7 @@ using StatsModels
 # Internal helpers under test (not exported)
 using Dynema: smallsample_factors, crvetest_direct, crve_percomponent,
               crve_se, pass_counts, combine_pass, compute_pvalue, beta_approx_pvalue,
-              check_reserved_columns
+              check_reserved_columns, hotelling_pvalue
 
 # Synthetic score-test ingredients: G clusters, k parameters, tested columns `tested`
 function synth(; G = 12, k = 4, nobs = 480, seed = 1)
@@ -101,6 +101,41 @@ end
         @test j0.pk ≈ crve_percomponent(R2, A, Sg, share)
         @test all(j1.pk .>= j0.pk)
         @test j1.pk[2] ≈ 2 * ccdf(TDist(G - 1), abs(j1.beta[2] / j1.se[2]))
+    end
+
+    @testset "hotelling_pvalue / crvetest_direct(hotelling = true)" begin
+        A, Sg, share, nobs = synth()
+        G = size(Sg, 1)
+        R2 = BitMatrix([0 0 1 0; 0 0 0 1])
+        j0 = crvetest_direct(R2, A, Sg, share)
+        jh = crvetest_direct(R2, A, Sg, share; hotelling = true)
+        # reported statistic is our own F = χ²₀ (G-q)/(G q) ~ F(q, G-q) (η = G-1, CR0 meat)
+        @test jh.stattype == "F" && jh.dof_r == G - 2
+        @test jh.stat ≈ j0.stat * (G - 2) / (G * 2)
+        @test jh.p ≈ ccdf(FDist(2, G - 2), jh.stat)
+        @test jh.p ≈ hotelling_pvalue(j0.stat, 2, G)
+        @test jh.p >= j0.p                       # never more significant than χ²(q)
+        @test jh.pk ≈ j0.pk                      # per-context 1-df p-values unchanged
+        # q = 1 is untouched by the flag; incompatible/invalid settings error
+        R1 = BitMatrix([0 0 0 1])
+        @test crvetest_direct(R1, A, Sg, share; hotelling = true).p ≈ crvetest_direct(R1, A, Sg, share).p
+        # with `small`: built from the CR1-scaled χ² (= χ²₀ (G-1)/G) -> the identical F and p
+        js = crvetest_direct(R2, A, Sg, share; small = true, nobs = nobs)
+        jsh = crvetest_direct(R2, A, Sg, share; small = true, nobs = nobs, hotelling = true)
+        χ²cm = js.stat * 2 / (nobs / (nobs - 1))
+        @test jsh.stattype == "F" && jsh.stat ≈ χ²cm * (G - 2) / ((G - 1) * 2)
+        @test jsh.stat ≈ jh.stat && jsh.p ≈ jh.p          # small and non-small agree for joint tests
+        @test jsh.p ≈ ccdf(FDist(2, G - 2), jsh.stat)
+        @test χ²cm ≈ j0.stat * (G - 1) / G
+        @test_throws ArgumentError hotelling_pvalue(5.0, 12, 12)
+        # null calibration: χ² from genuinely null scores is ≈ uniform under the F reference
+        rng = MersenneTwister(7); q = 5; Gn = 40
+        ps = map(1:4000) do _
+            Z = randn(rng, Gn, q); sh = fill(1 / Gn, Gn)
+            Rq = BitMatrix(hcat(zeros(Int, q, 0), Matrix(I, q, q)))
+            crvetest_direct(Rq, Matrix(1.0I, q, q), Z, sh; hotelling = true).p
+        end
+        @test 0.035 < mean(ps .< 0.05) < 0.065
     end
 
     @testset "crve_percomponent keyword method (row-level scores)" begin
@@ -211,21 +246,32 @@ end
         @test s0.G ≈ s1.G                       # unrestricted estimates unaffected
 
         # ---- single-context interaction (per-variant null), 1 df -----------
-        runi(small) = map_locus(@formula(0 ~ 1 + G + C + G & C); pheno = y, geno = geno,
+        runi(small; kw...) = map_locus(@formula(0 ~ 1 + G + C + G & C); pheno = y, geno = geno,
                                 meta = meta, groups = donor, termtest = "G & C",
-                                betas = :all, small = small)
+                                betas = :all, small = small, kw...)
         i0 = get_summary(runi(false)); i1 = get_summary(runi(true))
         @test !("beta" in names(i0)) && !("se" in names(i1))
         @test all(isfinite, i1[!, "se_wald_G & C"])
 
         # ---- joint (2 df) test: χ² vs F, no single beta / se ----
-        runj(small) = map_locus(@formula(0 ~ 1 + G + C + G & C); pheno = y, geno = geno,
+        runj(small; kw...) = map_locus(@formula(0 ~ 1 + G + C + G & C); pheno = y, geno = geno,
                                 meta = meta, groups = donor, termtest = ["G", "G & C"],
-                                betas = :none, small = small)
+                                betas = :none, small = small, kw...)
         j0 = get_summary(runj(false)); j1 = get_summary(runj(true))
-        @test "χ²" in names(j0) && "F" in names(j1)
         @test !("beta" in names(j0))
-        @test j1.p ≈ ccdf.(FDist(2, G - 1), j1.F)
+        # default: our own Hotelling F (η = G-1) for joint tests, with and without `small`
+        j0n = get_summary(runj(false; hotelling = false)); j1n = get_summary(runj(true; hotelling = false))
+        @test "F" in names(j0) && !("χ²" in names(j0)) && "F" in names(j1)
+        χ²0 = j0n[!, "χ²"]; χ²1 = j1n.F .* 2 ./ (n / (n - 1))
+        @test j0.F ≈ χ²0 .* (G - 2) ./ (G * 2)
+        @test j1.F ≈ χ²1 .* (G - 2) ./ ((G - 1) * 2)
+        @test j0.F ≈ j1.F && j0.p ≈ j1.p                    # joint tests: --small makes no difference
+        @test j0.p ≈ ccdf.(FDist(2, G - 2), j0.F) && j1.p ≈ ccdf.(FDist(2, G - 2), j1.F)
+        # opt-out restores the plain statistics and references
+        @test j0n.p ≈ ccdf.(Chisq(2), χ²0)
+        @test j1n.p ≈ ccdf.(FDist(2, G - 1), j1n.F)
+        # univariate tests keep their references regardless of the flag
+        @test i0.p ≈ get_summary(runi(false; hotelling = false)).p
     end
 
     # Private TBRU regression test: local-only

@@ -44,6 +44,37 @@ function smallsample_factors(small::Bool, G::Integer, nobs::Integer)
 end
 
 """
+    hotelling_stat(χ², q, G; cr1 = false) -> Float64
+
+Hotelling F statistic for a joint `q`-term donor-clustered Wald/score statistic `χ²` from
+`G` clusters (donors), referred to `F(q, G - q)` (see [`hotelling_pvalue`](@ref)). Uses the
+approximate Hotelling T² (AHT, Tipton & Pustejovsky) form with constant `η = G - 1`:
+`F = (η - q + 1)/(η q) · T²` where `T²` is the statistic built with a covariance that has
+`G - 1` df. Dynema's CR0 meat lacks the `1/(G-1)` divisor (CR0 `χ²₀ = G T²/(G-1)` for iid
+scores), so
+
+  - `cr1 = false` (`χ² = χ²₀`, CR0):                `F = χ²₀ (G - q) / (G q)`;
+  - `cr1 = true`  (`χ² = χ²₀ (G-1)/G`, `small`):   `F = χ² (G - q) / ((G - 1) q)`,
+
+which are the *same* number, and exactly Hotelling's T² test for iid scores.
+"""
+hotelling_stat(χ²::Real, q::Integer, G::Integer; cr1::Bool = false) =
+    χ² * (G - q) / ((cr1 ? G - 1 : G) * q)
+
+"""
+    hotelling_pvalue(χ², q, G; cr1 = false) -> Float64
+
+p-value `ccdf(FDist(q, G - q), hotelling_stat(χ², q, G; cr1))` of a joint `q`-term
+statistic from `G` clusters (see [`hotelling_stat`](@ref)). Needs `G > q`; for `q = 1` it
+reduces to the t²-type test `F(1, G - 1)`. Combines with `small = true` (pass the CR1-scaled
+`χ²` and `cr1 = true`): the `F(q, G-1)` reference of `small` alone is replaced by `F(q, G-q)`.
+"""
+function hotelling_pvalue(χ²::Real, q::Integer, G::Integer; cr1::Bool = false)
+    G > q || throw(ArgumentError("Hotelling correction needs more donors than tested terms (G = $G, q = $q)"))
+    return ccdf(FDist(q, G - q), hotelling_stat(χ², q, G; cr1 = cr1))
+end
+
+"""
     pass_counts(stat, boot, stattype) -> (c1, c2)
 
 Allocation-free tail counts of `stat` against a bootstrap distribution chunk:
@@ -182,7 +213,7 @@ end
 _p1(stat, dof_r) = dof_r == 0 ? ccdf(Chisq(1), stat^2) : 2 * ccdf(TDist(dof_r), abs(stat))
 
 """
-    crvetest_direct(R, A, Sg, clustshare; small = false, nobs = 0)
+    crvetest_direct(R, A, Sg, clustshare; small = false, nobs = 0, hotelling = false)
 
 Direct implementation of the analytical CRVE score test for the shared-null
 fast path, replicating `WildBootTests.scoretest`'s ml-mode statistic
@@ -202,6 +233,10 @@ without the library's per-call setup:
     `F = (ss / q) * numer' (cm * denom)⁻¹ numer`,
     `p = ccdf(FDist(q, G - 1), F)`.
 
+With `hotelling = true` (only affects q > 1) the reported statistic is the Hotelling
+`F` of [`hotelling_stat`](@ref) (`stattype = "F"`, `dof_r = G - q`), `F = χ²₀ (G-q)/(G q)` with and
+without `small` (with `small` it is computed from the CR1-scaled χ²), and `p = ccdf(F(q, G-q), F)`.
+
 `Sg` is the G × k matrix of per-cluster score sums; `clustshare[g]` is
 cluster g's share of observations; `nobs` (number of observations/cells) is
 required when `small = true`.
@@ -216,7 +251,7 @@ for q > 1.
 """
 function crvetest_direct(R::AbstractMatrix, A::AbstractMatrix,
                          Sg::AbstractMatrix, clustshare::AbstractVector;
-                         small::Bool = false, nobs::Integer = 0)
+                         small::Bool = false, nobs::Integer = 0, hotelling::Bool = false)
 
     numer, denom = _score_numer_denom(R, A, Sg, clustshare)
     cm, ss, dof_r = smallsample_factors(small, size(Sg, 1), nobs)
@@ -235,6 +270,15 @@ function crvetest_direct(R::AbstractMatrix, A::AbstractMatrix,
         # crve_percomponent). Free by-products of the joint statistic;
         # consumed by the per-context interaction columns.
         pk = [_p1(numer[k] / se[k], dof_r) for k in 1:q]
+        if hotelling
+            # Report our own F: the Hotelling statistic referred to F(q, G-q). With
+            # `small`, χ² already carries the G/(G-1) CR1 factor the Hotelling F expects.
+            G = size(Sg, 1)
+            G > q || throw(ArgumentError("Hotelling correction needs more donors than tested terms (G = $G, q = $q)"))
+            stat = hotelling_stat(χ², q, G; cr1 = small)
+            return (stat = stat, p = ccdf(FDist(q, G - q), stat), stattype = "F", pk = pk,
+                    beta = numer, se = se, dof_r = Float64(G - q))
+        end
         stat = small ? (ss / q) * χ² : χ²
         p = small ? ccdf(FDist(q, dof_r), stat) : ccdf(Chisq(q), stat)
         return (stat = stat, p = p, stattype = small ? "F" : "χ²", pk = pk,
