@@ -22,6 +22,15 @@ Dynema.crvetest_direct
 Dynema.crve_percomponent
 ```
 
+The Hotelling's *T*² reference used by default for joint (multi-context
+interaction and `total`) analytical *p*-values (see `map_locus`'s `hotelling`
+keyword):
+
+```@docs
+Dynema.hotelling_stat
+Dynema.hotelling_pvalue
+```
+
 The cluster-robust standard errors of the unrestricted coefficients (the
 `se_wald_<term>` columns that accompany the effect-size estimates; see `map_locus`'s
 `betas` keyword). These are Wald-type SEs at the unrestricted fit, distinct
