@@ -195,11 +195,20 @@ Arguments:
   p-value from the Wald ratio. See
   [the output columns in the quick start (Step 6)](quick_start.md) for
   details.
+- `--no-hotelling`: disable the default **Hotelling's *T*²** reference for
+  joint (multi-context interaction and `total`) analytical *p*-values.
+  By default a joint test with *q* terms from *G* donors is reported as
+  `F = χ² (G − q) / (G q)`, referred to F(*q*, *G* − *q*), instead of χ²(*q*);
+  the statistic is the same with and without `--small`. Single-term tests,
+  `p_<context>` and `p_boot` are unaffected. Skipped with a warning when
+  *G* ≤ *q*. See
+  [Joint tests: Hotelling's *T*² correction](quick_start.md#Joint-tests:-Hotelling's-T²-correction).
 - `--small`: apply a small-sample correction to **all** analytical and
   bootstrap results (default: off): the donor-clustered variance is inflated
   by *G*/(*G* − 1), and *p*-values use Student's *t* with *G* − 1 df for
-  single-term tests (output column `t` instead of `z`) or an F distribution
-  with (*q*, *G* − 1) df for joint tests (`F` instead of `χ²`). Bootstrap
+  single-term tests (output column `t` instead of `z`); joint tests use the
+  Hotelling F(*q*, *G* − *q*) of the default (F(*q*, *G* − 1) with
+  `--no-hotelling`). Bootstrap
   statistics and all reported standard errors use the same correction.
   Recommended for cohorts with few donors; mirrors WildBootTests.jl's
   `small = true`. See

@@ -146,7 +146,10 @@ The context's main effects are added to the model automatically via `--interacti
 
 
 !!! note
-    Alongside the joint (multi-context) p-value `p`, Dynema automatically
+    The joint (multi-context) p-value `p` uses a Hotelling's *T*² finite-sample
+    reference by default (see
+    [Joint tests: Hotelling's *T*² correction](#Joint-tests:-Hotelling's-T²-correction)).
+    Alongside it, Dynema automatically
     returns the **single-context interaction p-values** as one extra column per
     context (here `p_cytotoxicity`, `p_treg_activation`, `p_central_memory`) --
     computed from the same model fit, at no extra cost. These show *which*
@@ -198,16 +201,18 @@ One row per cis variant, with these columns:
 
 - `variant` -- variant identifier, as given in the VCF.
 - `chr`, `pos` -- the variant's chromosome and position, copied from the VCF.
-- `z`, `t`, `χ²` *or* `F` -- the cluster-robust score statistic. Tests of a
+- `z`, `t` *or* `F` -- the cluster-robust score statistic. Tests of a
   single term (`--effect main`, or `interaction` with one context) report a
-  signed `z`. Joint tests (`interaction` with 2+ contexts, `total`) report a
-  `χ²` with as many degrees of freedom as tested terms. With `--small` (see
-  below) these become `t` and `F` respectively.
+  signed `z` (`t` with `--small`, see below). Joint tests (`interaction` with
+  2+ contexts, `total`) report the **Hotelling** `F` statistic (see
+  [Joint tests: Hotelling's *T*² correction](#Joint-tests:-Hotelling's-T²-correction)),
+  or `χ²` with `--no-hotelling`.
 - `p` -- the analytical *p*-value of the score test with cluster-robust
-  (donor-level) variance: two-sided normal for `z`, upper-tail χ² for
-  joint tests; with `--small`, two-sided Student's *t* with *G* − 1 degrees
-  of freedom for `t` and an upper-tail F with (*q*, *G* − 1) degrees of
-  freedom for `F` (*G* = number of donors, *q* = number of tested terms).
+  (donor-level) variance: two-sided normal for `z`; with `--small`, two-sided
+  Student's *t* with *G* − 1 degrees of freedom. For joint tests the *p*-value
+  is the upper tail of a Hotelling F with (*q*, *G* − *q*) degrees of freedom
+  (*G* = number of donors, *q* = number of tested terms); with `--no-hotelling`
+  it is the upper-tail χ²(*q*) (or F(*q*, *G* − 1) with `--small`).
 - `p_<context>` (e.g. `p_CV1`, `p_CV2`, ...) -- only for multi-context
   interaction tests (on by default; `--per-context false` to omit):
   per-context 1-df *p*-values decomposing the joint statistic, computed
@@ -268,6 +273,30 @@ One row per cis variant, with these columns:
     null-fit) effect-size approximation: every estimate and SE in the output
     comes from the exact unrestricted refit.
 
+### Joint tests: Hotelling's *T*² correction
+
+Joint tests of several terms (a multi-context `interaction` test with *q* ≥ 2
+contexts, and the `total` test) are referred, by default, to a **Hotelling's
+*T*² finite-sample reference** instead of the asymptotic χ²(*q*). With the
+donor-clustered covariance estimated from only *G* donors, the plain χ²(*q*)
+statistic is anti-conservative, increasingly so as *q* grows relative to *G*.
+Dynema uses the approximate-Hotelling form (Tipton & Pustejovsky) with
+*G* − 1 degrees of freedom:
+
+```
+F = χ² (G − q) / (G q)  ~  F(q, G − q)
+```
+
+where χ² is the donor-clustered score statistic and *p* is the upper tail of
+F(*q*, *G* − *q*). For independent donor scores this is exactly Hotelling's *T*²
+test. The reported statistic is this `F` (summary column `F`). The joint `F` is
+the same with and without `--small`, because the *G*/(*G* − 1) variance
+scaling is already contained in it. Single-term tests, the per-context
+`p_<context>` values and the bootstrap `p_boot` are unaffected. The correction
+applies to one-way (donor) clustering and is skipped, with a warning, when
+*G* ≤ *q*. Pass `--no-hotelling` to use the plain χ²(*q*) reference (or
+F(*q*, *G* − 1) with `--small`).
+
 ### Small-sample correction (`--small`)
 
 By default *Dynema* uses the asymptotic reference distributions (normal / χ²)
@@ -279,8 +308,10 @@ analytical and bootstrap results to the small-sample versions, mirroring
 
 | | single-term test (1 df) | joint test (*q* df) |
 |---|---|---|
-| default | `z`, normal | `χ²`, χ²(*q*) |
-| `--small` | `t`, Student's *t* (*G* − 1 df) | `F`, F(*q*, *G* − 1) |
+| default | `z`, normal | Hotelling `F`, F(*q*, *G* − *q*) |
+| `--small` | `t`, Student's *t* (*G* − 1 df) | Hotelling `F`, F(*q*, *G* − *q*) (same value as the default) |
+| `--no-hotelling` | `z`, normal | `χ²`, χ²(*q*) |
+| `--no-hotelling --small` | `t`, Student's *t* (*G* − 1 df) | `F`, F(*q*, *G* − 1) |
 
 With `--small`, the cluster-robust variance is inflated by *G*/(*G* − 1)
 (*G* = number of donors), the statistic is rescaled by a factor *n*/(*n* − 1)

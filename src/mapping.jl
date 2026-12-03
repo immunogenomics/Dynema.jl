@@ -1,3 +1,16 @@
+# Re-express a joint (q > 1) analytical result as the Hotelling F
+# (`hotelling_stat`, p from F(q, G-q)); a no-op for
+# q = 1, other stat types or hotelling = false. χ² is recovered from the reported
+# statistic (CR0 χ², or with `small` the CR1-scaled one from the "F").
+function _apply_hotelling(res, R, groups, hotelling::Bool; small::Bool = false, nobs::Integer = 0)
+    q = size(R, 1)
+    (hotelling && q > 1 && res.stattype in ("χ²", "F")) || return res
+    G = length(unique(groups[:, 1]))
+    χ² = res.stattype == "F" ? res.stat * q / (nobs / (nobs - 1)) : res.stat
+    F = hotelling_stat(χ², q, G; cr1 = small)
+    return merge(NamedTuple(res), (stat = F, p = hotelling_pvalue(χ², q, G; cr1 = small), stattype = "F"))
+end
+
 """
 
     map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractDataFrame, AbstractVector},
@@ -82,6 +95,14 @@ multiplied by `G/(G-1)` (`G` = number of donors/clusters), the statistic is resc
 tested term (summary column `t` instead of `z`) or F with `(q, G-1)` df for a joint test of `q` terms (column `F`
 instead of `χ²`). The bootstrap uses the same corrected statistic (`p_boot` is unchanged by this rescaling, being
 rank-based; `p_boot_approx` uses the t/F reference), and all standard errors below are on the same footing.
+- `hotelling`: Finite-sample correction of the *analytical* joint p-value for multi-context tests (`q > 1` tested
+terms, one-way donor clustering). The reported statistic is that Hotelling `F` (summary column `F`, also without `small`) and its p-value uses the approximate-Hotelling
+reference with constant `η = G - 1`: `F = χ²₀ (G-q)/(G q) ~ F(q, G-q)` (see [`hotelling_stat`](@ref)), where `χ²₀` is the
+CR0 statistic. With `small = true` the CR1-scaled statistic gives the identical `F`, so joint tests are the same with and
+without `small` (which replaces its own `F(q, G-1)` reference). No effect on `q = 1`, per-context `p_<context>` columns or the (rank-based) bootstrap
+`p_boot`; needs more donors than tested terms. Default `nothing` = **on** for joint tests whenever applicable
+(one-way clustering, `G > q`; with a warning if `G <= q`, silently off for multiway clustering); `false` restores the
+plain `χ²(q)` (or `F(q, G-1)` with `small`) reference; an explicit `true` that cannot be honoured throws.
 Multiway clustering is handled by the WildBootTests implementation (needs the optional
 package) and has no score-based or Wald SEs (`NaN`).
 
@@ -106,7 +127,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
                     gene::Union{Nothing, String} = nothing,
                     chr::Union{Nothing, String, Int} = nothing,
                     percontext::Bool = true,
-                    small::Bool = false)
+                    small::Bool = false, hotelling::Union{Nothing, Bool} = nothing)
 
     # ------------------------------- Betas mode -------------------------------- #
 
@@ -174,6 +195,25 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
     end
 
     groups = Matrix(groups)
+
+    # Hotelling reference for joint (q > 1) tests: on by default whenever it applies
+    # (one-way clustering, small = false, G > q); an explicit `true` that cannot be
+    # honoured is an error, the default quietly stays off.
+    let q = size(R, 1), G = length(unique(groups[:, 1])),
+        applicable = size(R, 1) > 1 && size(groups, 2) == 1
+        if hotelling === true
+            size(groups, 2) == 1 ||
+                throw(ArgumentError("hotelling = true supports one-way clustering only"))
+            q > 1 && G <= q &&
+                throw(ArgumentError("hotelling = true needs more donors than tested terms (G = $G, q = $q)"))
+        elseif hotelling === nothing
+            if applicable && G <= q
+                @warn "Hotelling correction disabled: needs more donors than tested terms (G = $G, q = $q); using the χ² reference"
+                applicable = false
+            end
+            hotelling = applicable
+        end
+    end
 
     # The small-sample correction needs at least 2 clusters (G/(G-1), t on
     # G-1 df). Fail loudly here instead of letting every variant fail (and be
@@ -264,7 +304,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
             map_chunk(idxs; f = f, design = design, μ̂0 = μ̂0, beta0 = beta0, v0 = v0,
                       groups = groups, geno = geno, R = R, r = r, boot = boot, B = B,
                       ptype = ptype, rboot = rboot, betas = betamode == :all,
-                      pcnames = pcnames, small = small)
+                      pcnames = pcnames, small = small, hotelling = hotelling)
         end
         reduce(vcat, chunk_results)
 
@@ -283,7 +323,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
             chunk_results[ci] = map_chunk(chunks[ci]; f = f, design = design, μ̂0 = μ̂0,
                       beta0 = beta0, v0 = v0, groups = groups, geno = geno, R = R, r = r,
                       boot = boot, B = B, ptype = ptype, rboot = rboot,
-                      betas = betamode == :all, pcnames = pcnames, small = small)
+                      betas = betamode == :all, pcnames = pcnames, small = small, hotelling = hotelling)
         end
         reduce(vcat, chunk_results)
 
@@ -293,7 +333,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
             safe_map_variant_shared(ws, geno[:, i]; groups = groups,
                     R = R, r = r, boot = boot, B = B, ptype = ptype, rboot = rboot,
                     rng = StableRNG(1322), betas = betamode == :all, pcnames = pcnames,
-                    small = small)
+                    small = small, hotelling = hotelling)
         end
 
     else
@@ -302,7 +342,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
             safe_map_variant(geno[:, i]; f = f,  d = design, groups = groups, R = R, r = r,
                     boot = boot, B = B, ptype = ptype, rboot = rboot, rng = StableRNG(1322),
                     μ̂0 = μ̂0, beta0 = beta0, betas = betamode == :all, pcnames = pcnames,
-                    small = small)
+                    small = small, hotelling = hotelling)
         end
 
     end
@@ -394,7 +434,7 @@ function map_variant(variant::AbstractVector; f::FormulaTerm, d::AbstractDataFra
                     ptype::Symbol = :equaltail, rboot = true, rng::AbstractRNG = StableRNG(66),
                     μ̂0 = nothing, beta0 = nothing, betas::Bool = true,
                     pcnames::Union{Nothing, Vector{String}} = nothing,
-                    small::Bool = false)
+                    small::Bool = false, hotelling::Bool = false)
 
         # ------------- Add expression and genotype data to model matrix ------------- #
 
@@ -449,6 +489,7 @@ function map_variant(variant::AbstractVector; f::FormulaTerm, d::AbstractDataFra
 
         p_analytical_res = crvetest(R, r; resp = y, scores = scores, betas = betas_vec,
                     A = A, clustid = groups, small = small)
+        p_analytical_res = _apply_hotelling(p_analytical_res, R, groups, hotelling; small = small, nobs = length(y))
 
         res = DataFrame(p_analytical_res.stattype => p_analytical_res.stat)
         res[!, :p] = [p_analytical_res.p]
@@ -837,7 +878,7 @@ function map_variant_shared(ws::LocusWorkspace, variant::AbstractVector;
                     boot::Bool, B::Vector{Int64}, ptype::Symbol, rboot::Bool,
                     rng::AbstractRNG, betas::Bool,
                     pcnames::Union{Nothing, Vector{String}} = nothing,
-                    small::Bool = false)
+                    small::Bool = false, hotelling::Bool = false)
 
         # ---------------- Patch genotype columns of X in place ----------------------- #
 
@@ -921,7 +962,8 @@ function map_variant_shared(ws::LocusWorkspace, variant::AbstractVector;
             # are re-accumulated.
             accumulate_scores!(ws, ws.shared ? ws.gcols : collect(1:size(ws.Sg, 2)))
             direct = crvetest_direct(R, A, ws.Sg, ws.clustshare;
-                                     small = small, nobs = length(ws.clustid))
+                                     small = small, nobs = length(ws.clustid),
+                                     hotelling = hotelling)
             if !ws.checked[]
                 # One-time self-check of the direct statistic/p-value against
                 # the WildBootTests implementation (with the same `small`
@@ -932,20 +974,24 @@ function map_variant_shared(ws::LocusWorkspace, variant::AbstractVector;
                 if HAS_WILDBOOTTESTS[]
                     ref = crvetest(R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
                                 A = A, clustid = groups, small = small)
-                    if !(isapprox(ref.stat, direct.stat; rtol = 1e-8) &&
-                         isapprox(ref.p, direct.p; rtol = 1e-6))
+                    # (WildBootTests knows nothing of the Hotelling reference, so
+                    # compare against its result re-expressed the same way.)
+                    refh = _apply_hotelling(ref, R, groups, hotelling; small = small, nobs = length(ws.clustid))
+                    if !(isapprox(refh.stat, direct.stat; rtol = 1e-8) &&
+                         isapprox(refh.p, direct.p; rtol = 1e-6))
                         @warn "Direct CRVE score test failed its self-check against WildBootTests " *
-                              "(small = $small; stat $(direct.stat) vs $(ref.stat)); " *
+                              "(small = $small; stat $(direct.stat) vs $(refh.stat)); " *
                               "falling back to the library implementation"
                         ws.direct[] = false
-                        direct = (stat = ref.stat, p = ref.p, stattype = ref.stattype)
+                        direct = (stat = refh.stat, p = refh.p, stattype = refh.stattype)
                     end
                 end
             end
             direct
         else
-            crvetest(R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
-                        A = A, clustid = groups, small = small)
+            _apply_hotelling(crvetest(R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
+                        A = A, clustid = groups, small = small), R, groups, hotelling;
+                        small = small, nobs = length(ws.clustid))
         end
 
         res = DataFrame(p_analytical_res.stattype => p_analytical_res.stat)
@@ -1053,7 +1099,7 @@ function map_chunk(idxs::AbstractUnitRange; f::FormulaTerm, design::AbstractData
                    R::BitMatrix, r::Vector{Float64}, boot::Bool, B::Vector{Int64},
                    ptype::Symbol, rboot::Bool, betas::Bool,
                    pcnames::Union{Nothing, Vector{String}} = nothing,
-                   small::Bool = false)
+                   small::Bool = false, hotelling::Bool = false)
 
     ws = isempty(idxs) ? nothing :
         build_locus_workspace(f, design, μ̂0, beta0, v0, geno[:, first(idxs)], groups)
@@ -1062,11 +1108,11 @@ function map_chunk(idxs::AbstractUnitRange; f::FormulaTerm, design::AbstractData
         if ws === nothing
             safe_map_variant(geno[:, i]; f = f, d = design, groups = groups, R = R, r = r,
                     boot = boot, B = B, ptype = ptype, rboot = rboot, rng = StableRNG(1322),
-                    μ̂0 = μ̂0, beta0 = beta0, betas = betas, pcnames = pcnames, small = small)
+                    μ̂0 = μ̂0, beta0 = beta0, betas = betas, pcnames = pcnames, small = small, hotelling = hotelling)
         else
             safe_map_variant_shared(ws, geno[:, i]; groups = groups, R = R, r = r,
                     boot = boot, B = B, ptype = ptype, rboot = rboot,
-                    rng = StableRNG(1322), betas = betas, pcnames = pcnames, small = small)
+                    rng = StableRNG(1322), betas = betas, pcnames = pcnames, small = small, hotelling = hotelling)
         end
     end
 
