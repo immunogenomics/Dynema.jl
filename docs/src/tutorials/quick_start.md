@@ -220,9 +220,10 @@ One row per cis variant, with these columns:
   contexts but not for the other G × context interactions, as if only that
   interaction had been tested. With correlated contexts, one true
   interaction can make several of them small.
-- `p_boot`, `p_boot_approx` -- only with `--boot`: the wild score bootstrap
-  *p*-value and its beta-distribution-smoothed version (useful when the
-  true *p* is below the resolution of the bootstrap replicates). 
+- `p_boot` -- only with `--boot`: the wild score bootstrap *p*-value of the
+  test reported in `p`.
+- `p_boot_<context>` -- only with `--boot`, next to each `p_<context>`: the
+  bootstrap *p*-value of the same marginal per-context test.
 - Effect-size columns -- one column per model term, named as in the fitted
   formula: `(Intercept)`, `G` (the genotype main effect), one column per
   covariate and context, and `G & <context>` for each interaction term.
@@ -321,9 +322,7 @@ With `--small`, the cluster-robust variance is inflated by *G*/(*G* − 1)
 bootstrap uses the same corrected statistic, and every standard error
 (`se_wald_<term>`) carries the same factor. Because bootstrap
 *p*-values compare the observed statistic with a bootstrap distribution
-rescaled identically, the empirical `p_boot` is unchanged by the rescaling
-itself, while `p_boot_approx` maps statistics to nominal *p*-values with the
-*t*/F reference.
+rescaled identically, `p_boot` is unchanged by the rescaling.
 
 ### The batch summary (`<out>_summary.tsv`)
 
@@ -343,8 +342,7 @@ to scan for a study's top associations:
 - `stat_type`, `lead_stat` -- which statistic the effect uses (`z`, `t`,
   `χ²` or `F`; the latter two joint) and its value at the lead variant.
 - `lead_p` -- the lead variant's analytical *p*-value.
-- `lead_p_boot`, `lead_p_boot_approx` -- the lead variant's bootstrap
-  *p*-values (empty unless the run used `--boot`).
+- `lead_p_boot` -- the lead variant's bootstrap *p*-value (empty unless the run used `--boot`).
 - `lead_G`, `lead_se_wald_G` -- the lead variant's genotype main-effect
   estimate and its Wald CRVE standard error (from the per-variant table's
   `G` / `se_wald_G`). For interaction tests, also `lead_G & <context>` and

@@ -139,7 +139,7 @@ Arguments:
 - `covariates`: list of covariates. Must be comma-separated and should match column names in 
   metadata file. Covariate and context column names must not coincide with
   columns Dynema writes to the output (`variant`, `chr`, `pos`, `z`, `t`,
-  `χ²`, `F`, `p`, `p_boot`, `p_boot_approx`, `p_<context>`, or
+  `χ²`, `F`, `p`, `p_boot`, `p_<context>`, `p_boot_<context>`, or
   `se_wald_<term>` of another term); Dynema stops with a message naming the
   offending column(s) -- rename them in the metadata file.
 - `--scale-covariates` (default true): standardize every numeric covariate and
@@ -216,8 +216,9 @@ Arguments:
   [Small-sample correction](quick_start.md#Small-sample-correction-(--small)).
 - `--boot`: also compute bootstrap p-values via adaptive score bootstrapping
   (recommended for small or imbalanced cohorts). Adds `p_boot` (empirical,
-  floored at ~2/B) and `p_boot_approx` (a FastQTL-style beta approximation of
-  the bootstrap distribution that extrapolates smoothly below that floor).
+  floored at ~2/B) and, for multi-context interaction tests, one
+  `p_boot_<context>` per context (the bootstrap of the marginal test behind
+  `p_<context>`; one more bootstrap per context).
   Uses the optional WildBootTests package, installed automatically into the
   `bin/` environment on first use.
 - `--threads N`: map each gene's variants on N Julia threads within a single

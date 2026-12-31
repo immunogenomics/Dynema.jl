@@ -74,7 +74,7 @@ get_stat(m::DynemaModel) = m.summary[:, get_stattype(m)]
 `get_p(::Dynema.DynemaModel)`
 
 Extract the analytical CRVE p-values for a DynemaModel (bootstrap p-values,
-when computed, are the `p_boot`/`p_boot_approx` columns of `get_summary`)
+when computed, are the `p_boot` and `p_boot_<context>` columns of `get_summary`)
 """
 get_p(m::DynemaModel) = m.summary.p
 
@@ -248,10 +248,10 @@ function Base.show(io::IO, ::MIME"text/plain", m::DynemaModel)
     # (intercept, covariates, untested contexts) is still in `summ`/--out,
     # just not in this console preview.
     tt_cols = get_termtest(m) isa AbstractVector ? get_termtest(m) : [get_termtest(m)]
-    # Per-context 1-df interaction p-values (p_<context>; see map_locus's
+    # Per-context 1-df interaction p-values (p_<context>, p_boot_<context>; see map_locus's
     # `percontext`) are part of the test's result, so they belong in the
     # preview alongside the joint p.
-    pc_cols = filter(c -> startswith(c, "p_") && c ∉ ("p_boot", "p_boot_approx"), names(glance))
+    pc_cols = filter(c -> startswith(c, "p_") && c != "p_boot", names(glance))
     # The genotype main-effect estimate `G` (from the lead-variant refit, when
     # `betas` is on) is shown alongside the tested interaction terms too, so
     # an interaction/total preview reads as "main effect + its modulation"
@@ -262,7 +262,7 @@ function Base.show(io::IO, ::MIME"text/plain", m::DynemaModel)
     # full table only.
     key_cols = filter(c -> c in names(glance),
                       unique(vcat(["variant", get_stattype(m), "p"], pc_cols,
-                                  ["p_boot", "p_boot_approx"], ["G"], tt_cols)))
+                                  ["p_boot"], ["G"], tt_cols)))
 
     if length(key_cols) < ncol(glance)
 
@@ -280,9 +280,7 @@ function Base.show(io::IO, ::MIME"text/plain", m::DynemaModel)
     end
 
     if m.boot
-        println(io, "** empirical p_boot is floored at $(2/sum(get_B(m))) (report as p < $(2/sum(get_B(m)))); " *
-                    "p_boot_approx extrapolates below it via a FastQTL-style beta approximation " *
-                    "of the bootstrap distribution\n")
+        println(io, "** empirical p_boot is floored at $(2/sum(get_B(m))) (report as p < $(2/sum(get_B(m))))\n")
     end
 
     print(io, Crayon(reset = true, bold = true), "Computation time = ")

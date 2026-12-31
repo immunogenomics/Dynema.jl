@@ -5,10 +5,11 @@ using Random
 using Distributions
 using DataFrames
 using StatsModels
+using WildBootTests   # optional dependency: enables boot = true and the self-check of the direct score test
 
 # Internal helpers under test (not exported)
 using Dynema: smallsample_factors, crvetest_direct, crve_percomponent,
-              crve_se, pass_counts, combine_pass, compute_pvalue, beta_approx_pvalue,
+              crve_se, pass_counts, combine_pass, compute_pvalue,
               check_reserved_columns, hotelling_pvalue
 
 # Synthetic score-test ingredients: G clusters, k parameters, tested columns `tested`
@@ -212,18 +213,6 @@ end
             @test compute_pvalue(0, 100, st) ≈ 1 / 101
         end
         @test_throws ArgumentError compute_pvalue(3, 100, "bogus")
-
-        # beta approximation: reference distribution changes with the type
-        rng = MersenneTwister(5)
-        zboot = randn(rng, 4000)
-        pz = beta_approx_pvalue(2.0, zboot, "z", 1)
-        pt = beta_approx_pvalue(2.0, zboot, "t", 1; dof_r = 5)
-        @test 0 < pz < 0.2 && 0 < pt < 0.2
-        @test pz != pt
-        fboot = rand(rng, FDist(2, 8), 4000)
-        pF = beta_approx_pvalue(6.0, fboot, "F", 2; dof_r = 8)
-        @test 0 < pF < 0.2
-        @test_throws ArgumentError beta_approx_pvalue(1.0, zboot, "bogus", 1)
     end
 
     @testset "map_locus end to end: small switches z/t and adds SEs" begin
@@ -303,6 +292,35 @@ end
             @test joint.p_C2 ≈ s2.p rtol = 1e-5
             @test joint.p_C3 ≈ s3.p rtol = 1e-5
         end
+    end
+
+    @testset "bootstrap: p_boot_<context> equals the single-context bootstrap" begin
+        rng = MersenneTwister(22)
+        G, per, nv = 20, 40, 2
+        didx = repeat(1:G, inner = per); n = length(didx)
+        donor = string.("d", didx)
+        geno = Float64.(rand(rng, 0:2, G, nv)[didx, :])
+        c1 = randn(rng, n); c2 = 0.8 .* c1 .+ 0.6 .* randn(rng, n)
+        μ = exp.(0.2 .+ 0.1 .* geno[:, 1] .+ 0.1 .* c1 .* geno[:, 1] .+ (0.2 .* randn(rng, G))[didx])
+        y = Float64[rand(rng, Poisson(m)) for m in μ]
+        meta = DataFrame(C1 = c1, C2 = c2)
+        run(f, t; kw...) = get_summary(map_locus(f; pheno = y, geno = geno, meta = meta, groups = donor,
+                                       termtest = t, betas = :none, boot = true, B = [200, 200, 1600], kw...))
+        full = @formula(0 ~ 1 + G + C1 + C2 + G & C1 + G & C2)
+        both = ["G & C1", "G & C2"]
+        for small in (false, true)
+            joint = run(full, both; small = small)      # fails for every variant if the WildBootTests self-check errors
+            @test nrow(joint) == nv
+            s1 = run(@formula(0 ~ 1 + G + C1 + C2 + G & C1), "G & C1"; small = small)
+            s2 = run(@formula(0 ~ 1 + G + C1 + C2 + G & C2), "G & C2"; small = small)
+            @test joint.p_boot_C1 ≈ s1.p_boot
+            @test joint.p_boot_C2 ≈ s2.p_boot
+            @test joint.p_C1 ≈ s1.p rtol = 1e-5
+            # the joint bootstrap is not affected by the per-context ones
+            @test joint.p_boot == run(full, both; small = small, percontext = false).p_boot
+            @test !any(contains("approx"), names(joint))
+        end
+        @test !("p_boot_C1" in names(run(full, both; boot = false)))
     end
 
     # Private TBRU regression test: local-only

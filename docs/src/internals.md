@@ -20,6 +20,7 @@ by multi-context interaction tests (the `p_<context>` columns; see
 Dynema.smallsample_factors
 Dynema.crvetest_direct
 Dynema.crve_percomponent
+Dynema.percontext_bootstrap!
 ```
 
 The Hotelling's *T*² reference used by default for joint (multi-context

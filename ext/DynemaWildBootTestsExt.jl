@@ -15,7 +15,7 @@ module DynemaWildBootTestsExt
 
 using Dynema
 using WildBootTests
-using Dynema: pass_counts, combine_pass, compute_pvalue, beta_approx_pvalue
+using Dynema: pass_counts, combine_pass, compute_pvalue
 using Random: AbstractRNG
 
 function __init__()
@@ -83,10 +83,6 @@ function Dynema.scorebootstrap(R::AbstractMatrix, r::AbstractVector;
             # distribution each round (which was quadratic in rounds).
             statistic = teststat(test)
             stattype = test.stattype
-            # Residual df of the t/F reference (G - 1 when `small`; 0 otherwise),
-            # used only to map statistics to nominal p-values in the beta
-            # approximation below.
-            dofr = Float64(WildBootTests.dof_r(test))
             dists = [dist(test)[1, :]]
             c1, c2 = pass_counts(statistic, dists[1], stattype)
             total = length(dists[1])
@@ -138,12 +134,7 @@ function Dynema.scorebootstrap(R::AbstractMatrix, r::AbstractVector;
             pval = compute_pvalue(counts, total, stattype)
             bootdist = length(dists) == 1 ? dists[1] : reduce(vcat, dists)
 
-            # FastQTL-style beta approximation over the bootstrap
-            # distribution: smooth, and not capped at the empirical
-            # resolution floor of ~1/B (see beta_approx_pvalue).
-            pbeta = beta_approx_pvalue(statistic, bootdist, stattype, size(R, 1); dof_r = dofr)
-
-            return (pval, pbeta, bootdist)
+            return (pval, bootdist)
 
 
 end
