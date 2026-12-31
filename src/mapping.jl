@@ -83,10 +83,11 @@ internal debugging
 - `gene`: Name of the gene being tested. Stored in final output for convenience
 - `chr`: Chromosome position of gene being tested. Stored in final output for convenience.
 - `percontext`: For multi-context interaction tests (per-variant null with more than one tested term, one-way
-clustering), additionally report one 1-df p-value column per tested context (`p_<context>`), computed from the same
+clustering), additionally report one *marginal* 1-df p-value column per tested context (`p_<context>`), computed from the same
 restricted fit and CRVE covariance as the joint test (see [`crve_percomponent`](@ref)) -- no extra model fitting.
-They decompose the joint statistic; exact under the joint null, but with correlated contexts a true effect in one
-context can partially project onto another's test, so the joint p-value remains the primary inference. Ignored for
+Each accounts for the main effects of all contexts but not for the other `G & context` interactions, i.e. it equals a
+run with only that interaction in the formula. With correlated contexts a true effect in one context therefore also
+shows up in the others' p-values, so the joint p-value remains the primary inference. Ignored for
 main/total effect tests (shared null) and single-context interactions. Default `true`
 - `small`: Apply the small-sample correction of `WildBootTests.jl`'s `small = true` to *all* analytical and bootstrap
 results. Default `false` (normal/χ² reference, no correction). With `small = true`: the cluster-robust denominator is

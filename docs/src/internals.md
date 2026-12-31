@@ -12,7 +12,7 @@ Dynema.ExpandedGeno
 Dynema.ExpandedGenoView
 ```
 
-The CRVE score test itself, and the per-context 1-df decomposition reported
+The CRVE score test itself, and the marginal per-context 1-df tests reported
 by multi-context interaction tests (the `p_<context>` columns; see
 `map_locus`'s `percontext` keyword):
 

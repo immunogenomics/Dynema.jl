@@ -212,6 +212,23 @@ end
 # p-value of a signed 1-df statistic: N(0,1) when dof_r == 0, t(dof_r) otherwise
 _p1(stat, dof_r) = dof_r == 0 ? ccdf(Chisq(1), stat^2) : 2 * ccdf(TDist(dof_r), abs(stat))
 
+# Marginal 1-df p-value of each tested term k: the score test of the model holding
+# the null terms plus term k only. `numer = A_R' S` and `denom` (from
+# `_score_numer_denom`) are adjusted for the other tested terms, because `A` inverts
+# the information of the full model. With `V = R A R'`, `V⁻¹ numer` are the efficient
+# scores (each tested column residualized on the null columns only) and
+# `V⁻¹ denom V⁻¹` their CRVE covariance, so dividing by the diagonal removes that
+# adjustment. The scale of each score cancels in the ratio. For q = 1 it is a no-op.
+function _marginal_pvalues(R::AbstractMatrix, A::AbstractMatrix, numer::AbstractVector,
+                           denom::AbstractMatrix, cm::Real, ss::Real, dof_r::Real)
+
+    V = Symmetric(R * A * R')
+    u = V \ numer
+    D = V \ (V \ denom)'
+    return [_p1(u[k] / sqrt(cm * D[k, k] / ss), dof_r) for k in eachindex(u)]
+
+end
+
 """
     crvetest_direct(R, A, Sg, clustshare; small = false, nobs = 0, hotelling = false)
 
@@ -242,11 +259,12 @@ cluster g's share of observations; `nobs` (number of observations/cells) is
 required when `small = true`.
 
 Returns `(stat, p, stattype, beta, se, dof_r)` in the same shape `crvetest`
-results are consumed (plus `pk` for q > 1). `beta = numer` is the one-step
+results are consumed (plus, for q > 1, `pk`: the *marginal* 1-df p-value of each
+tested term, see [`crve_percomponent`](@ref)). `beta = numer` is the one-step
 (score-based) estimate of each tested coefficient from the null fit and
 `se = sqrt(cm * diag(denom) / ss)` its cluster-robust standard error, so that
-`beta ./ se` reproduces the reported z/t statistic of each tested term (for
-q = 1, exactly `stat`). `stattype` is `"z"`/`"t"` for q = 1 and `"χ²"`/`"F"`
+`beta ./ se` is, for q = 1, exactly the reported z/t `stat`; for q > 1 both are
+adjusted for the other tested terms, unlike the marginal `pk`. `stattype` is `"z"`/`"t"` for q = 1 and `"χ²"`/`"F"`
 for q > 1.
 """
 function crvetest_direct(R::AbstractMatrix, A::AbstractMatrix,
@@ -265,11 +283,11 @@ function crvetest_direct(R::AbstractMatrix, A::AbstractMatrix,
                 beta = numer, se = se, dof_r = dof_r)
     else
         χ² = dot(numer, Symmetric(cm .* denom) \ numer)
-        # Per-component 1-df tests of each tested coefficient, from the same
-        # restricted fit: (numer_k / se_k) against the 1-df reference (see
-        # crve_percomponent). Free by-products of the joint statistic;
+        # Marginal 1-df test of each tested coefficient (the other tested terms
+        # left out of the model), from the same restricted fit (see
+        # crve_percomponent). Cheap by-products of the joint statistic;
         # consumed by the per-context interaction columns.
-        pk = [_p1(numer[k] / se[k], dof_r) for k in 1:q]
+        pk = _marginal_pvalues(R, A, numer, denom, cm, ss, dof_r)
         if hotelling
             # Report our own F: the Hotelling statistic referred to F(q, G-q). With
             # `small`, χ² already carries the G/(G-1) CR1 factor the Hotelling F expects.
@@ -310,20 +328,26 @@ end
     crve_percomponent(R, A, Sg, clustshare; small = false, nobs = 0) -> Vector{Float64}
     crve_percomponent(R, A; scores, clustid, small = false) -> Vector{Float64}
 
-Per-component 1-df CRVE score p-values for each tested row of `R`, computed
-from the *same* restricted (null) fit as the joint test: with `numer` and
-`denom = K'K` exactly as in [`crvetest_direct`](@ref), and
-`se_k = sqrt(cm * denom[k,k] / ss)` (factors from
-[`smallsample_factors`](@ref); both 1 when `small = false`),
+*Marginal* 1-df CRVE score p-value for each tested row of `R`, computed from
+the *same* restricted (null) fit as the joint test. `p_k` is the p-value of the
+single-term score test in the model that holds all null terms plus tested term
+`k` only: for a multi-context interaction test, it accounts for the main effects
+of every context but not for the other `G & context` interactions. It equals
+running `map_locus` with only that interaction in the formula.
 
-    p_k = 2 * ccdf(Normal(), |numer[k] / se_k|)     (small = false)
-    p_k = 2 * ccdf(TDist(G - 1), |numer[k] / se_k|)  (small = true)
+With `numer` and `denom = K'K` exactly as in [`crvetest_direct`](@ref) and
+`V = R A R'`, the marginal scores are `u = V⁻¹ numer` with CRVE covariance
+`D = V⁻¹ denom V⁻¹`, and (factors from [`smallsample_factors`](@ref); both 1
+when `small = false`)
 
-These are tests of each coefficient under the joint null (all tested
-coefficients zero) -- exact size under that null, but under partial
-alternatives with correlated contexts, a true effect in one context can
-project onto another's score. They decompose the joint statistic; the joint
-test remains the primary inference.
+    z_k = u[k] / sqrt(cm * D[k,k] / ss)
+    p_k = 2 * ccdf(Normal(), |z_k|)      (small = false)
+    p_k = 2 * ccdf(TDist(G - 1), |z_k|)  (small = true)
+
+Because the other interactions are not adjusted for, with correlated contexts a
+true effect in one context also shows up in the others' `p_k`: a small `p_k` does
+not by itself identify the driving context. The joint test remains the primary
+inference.
 
 The keyword method builds per-cluster score sums from row-level `scores`
 and one-way integer cluster ids (used by the generic, non-workspace path).
@@ -334,7 +358,7 @@ function crve_percomponent(R::AbstractMatrix, A::AbstractMatrix,
 
     numer, denom = _score_numer_denom(R, A, Sg, clustshare)
     cm, ss, dof_r = smallsample_factors(small, size(Sg, 1), nobs)
-    return [_p1(numer[k] / sqrt(cm * denom[k, k] / ss), dof_r) for k in 1:size(R, 1)]
+    return _marginal_pvalues(R, A, numer, denom, cm, ss, dof_r)
 
 end
 
