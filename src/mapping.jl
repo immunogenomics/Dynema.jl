@@ -8,7 +8,8 @@ function _apply_hotelling(res, R, groups, hotelling::Bool; small::Bool = false, 
     G = length(unique(groups[:, 1]))
     χ² = res.stattype == "F" ? res.stat * q / (nobs / (nobs - 1)) : res.stat
     F = hotelling_stat(χ², q, G; cr1 = small)
-    return merge(NamedTuple(res), (stat = F, p = hotelling_pvalue(χ², q, G; cr1 = small), stattype = "F"))
+    # `res` is WildBootTests' BootTestResult, which has no NamedTuple conversion
+    return (stat = F, p = hotelling_pvalue(χ², q, G; cr1 = small), stattype = "F")
 end
 
 """
@@ -68,7 +69,7 @@ Wald z = estimate / SE (t on `G - 1` df with `small = true`). They are distinct 
 which are computed at the null fit, so |estimate| / SE generally differs from |z|; the score-test `p` (or `p_boot`)
 remains the primary inference. SEs carry a small-sample correction only with `small = true`, and are `NaN` under
 multiway clustering. Covariate/context names in the formula must not coincide with the summary columns Dynema writes
-(`variant`, `chr`, `pos`, `z`, `t`, `χ²`, `F`, `p`, `p_boot`, `p_boot_approx`, `p_<context>`, or the
+(`variant`, `chr`, `pos`, `z`, `t`, `χ²`, `F`, `p`, `p_boot`, `p_<context>`, `p_boot_<context>`, or the
 `se_wald_<term>` of another term): `map_locus` stops with an error naming the offending column(s) -- rename them in the
 metadata
 - `boot`: Apply score bootstrapping? If false, analytical p-values using a CRVE are returned. Bootstrapping
@@ -87,7 +88,9 @@ clustering), additionally report one *marginal* 1-df p-value column per tested c
 restricted fit and CRVE covariance as the joint test (see [`crve_percomponent`](@ref)) -- no extra model fitting.
 Each accounts for the main effects of all contexts but not for the other `G & context` interactions, i.e. it equals a
 run with only that interaction in the formula. With correlated contexts a true effect in one context therefore also
-shows up in the others' p-values, so the joint p-value remains the primary inference. Ignored for
+shows up in the others' p-values, so the joint p-value remains the primary inference. With `boot = true`, each
+context also gets a bootstrap p-value of the same marginal test (`p_boot_<context>`), at the cost of one more
+bootstrap per context. Ignored for
 main/total effect tests (shared null) and single-context interactions. Default `true`
 - `small`: Apply the small-sample correction of `WildBootTests.jl`'s `small = true` to *all* analytical and bootstrap
 results. Default `false` (normal/χ² reference, no correction). With `small = true`: the cluster-robust denominator is
@@ -95,7 +98,7 @@ multiplied by `G/(G-1)` (`G` = number of donors/clusters), the statistic is resc
 (see [`smallsample_factors`](@ref)), and the reference distribution becomes Student's t with `G-1` df for a single
 tested term (summary column `t` instead of `z`) or F with `(q, G-1)` df for a joint test of `q` terms (column `F`
 instead of `χ²`). The bootstrap uses the same corrected statistic (`p_boot` is unchanged by this rescaling, being
-rank-based; `p_boot_approx` uses the t/F reference), and all standard errors below are on the same footing.
+rank-based), and all standard errors below are on the same footing.
 - `hotelling`: Finite-sample correction of the *analytical* joint p-value for multi-context tests (`q > 1` tested
 terms, one-way donor clustering). The reported statistic is that Hotelling `F` (summary column `F`, also without `small`) and its p-value uses the approximate-Hotelling
 reference with constant `η = G - 1`: `F = χ²₀ (G-q)/(G q) ~ F(q, G-q)` (see [`hotelling_stat`](@ref)), where `χ²₀` is the
@@ -254,7 +257,7 @@ function map_locus(f::FormulaTerm; pheno::AbstractVector, geno::Union{AbstractMa
 
     # Stop early, with a clear message, if a covariate/context name would
     # collide with a column Dynema writes (e.g. a covariate called `pos`).
-    check_reserved_columns(terms, pcnames)
+    check_reserved_columns(terms, (pcnames === nothing || !boot) ? pcnames : [pcnames; _pboot_name.(pcnames)])
     # Only the fitted values and coefficients of the shared null are needed
     # downstream -- extracted here so the (large) fitted model object never
     # has to be serialized to parallel workers.
@@ -514,11 +517,16 @@ function map_variant(variant::AbstractVector; f::FormulaTerm, d::AbstractDataFra
         # --------------------------------- Bootstrap -------------------------------- #
 
         if boot
-            pboot, pbeta, bootdist = scorebootstrap(R, r; resp = y, scores = scores, betas = betas_vec,
+            rng0 = deepcopy(rng)   # same starting state for the per-context bootstraps
+            pboot, bootdist = scorebootstrap(R, r; resp = y, scores = scores, betas = betas_vec,
                         A = A, clustid = groups, small = small,
                         rng = rng, ptype = ptype, B = B)
             res[!, :p_boot] = [pboot]
-            res[!, :p_boot_approx] = [pbeta]
+            if pcnames !== nothing
+                percontext_bootstrap!(res, pcnames, R, r; resp = y, scores = scores, betas = betas_vec,
+                        A = A, clustid = groups, small = small,
+                        rng = rng0, ptype = ptype, B = B)
+            end
         end
 
 
@@ -1021,11 +1029,16 @@ function map_variant_shared(ws::LocusWorkspace, variant::AbstractVector;
         # --------------------------------- Bootstrap -------------------------------- #
 
         if boot
-            pboot, pbeta, bootdist = scorebootstrap(R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
+            rng0 = deepcopy(rng)   # same starting state for the per-context bootstraps
+            pboot, bootdist = scorebootstrap(R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
                         A = A, clustid = groups, small = small,
                         rng = rng, ptype = ptype, B = B)
             res[!, :p_boot] = [pboot]
-            res[!, :p_boot_approx] = [pbeta]
+            if pcnames !== nothing
+                percontext_bootstrap!(res, pcnames, R, r; resp = ws.y, scores = ws.scores, betas = ws.betas0,
+                        A = A, clustid = groups, small = small,
+                        rng = rng0, ptype = ptype, B = B)
+            end
         end
 
         # ------------------- Extract betas from unrestricted model ------------------ #

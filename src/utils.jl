@@ -42,7 +42,7 @@ end
 # coefficient column of the same name, which either errors (duplicate column
 # names) or silently overwrites the Dynema column.
 const RESERVED_OUTPUT_COLUMNS =
-    ("variant", "chr", "pos", "z", "t", "χ²", "F", "p", "p_boot", "p_boot_approx")
+    ("variant", "chr", "pos", "z", "t", "χ²", "F", "p", "p_boot")
 
 """
     check_reserved_columns(terms, pcnames = nothing)
@@ -50,7 +50,7 @@ const RESERVED_OUTPUT_COLUMNS =
 Stops with an `ArgumentError` naming the offending terms when a model term
 (covariate or context column of the formula) would collide with a column
 Dynema writes to the summary table: the fixed names in
-`RESERVED_OUTPUT_COLUMNS`, the per-context `p_<context>` columns (`pcnames`),
+`RESERVED_OUTPUT_COLUMNS`, the per-context `p_<context>`/`p_boot_<context>` columns (`pcnames`),
 or the `se_wald_<term>` column of another term (a term literally called
 `se_wald_x` next to a term `x`). The fix is to rename the column in the
 metadata.
@@ -67,7 +67,7 @@ function check_reserved_columns(terms::AbstractVector, pcnames::Union{Nothing, A
     throw(ArgumentError(
         "model term(s) " * join(("\"$c\"" for c in clash), ", ") * " have the same name as output " *
         "column(s) Dynema writes (reserved names: " * join(RESERVED_OUTPUT_COLUMNS, ", ") *
-        ", p_<context>, se_wald_<term>). Rename the column(s) in the metadata (--meta) and rerun."))
+        ", p_<context>, p_boot_<context>, se_wald_<term>). Rename the column(s) in the metadata (--meta) and rerun."))
 end
 
 

@@ -122,55 +122,6 @@ compute_pvalue(stat, boot, stattype) =
 
 
 """
-    beta_approx_pvalue(stat, boot, stattype, q; dof_r = 0) -> Float64
-
-FastQTL-style beta approximation of the bootstrap p-value, lifting the
-empirical `p_boot`'s resolution floor of ~1/B. Both the observed statistic
-and every bootstrap draw are transformed to *nominal* p-values under the
-analytical reference distribution: two-sided normal for `"z"`, two-sided
-Student's t with `dof_r` degrees of freedom for `"t"`, chi-square with `q`
-degrees of freedom for `"χ²"`, and F with `(q, dof_r)` degrees of freedom for
-`"F"` (`dof_r = G - 1`, see [`smallsample_factors`](@ref)). If that reference were exactly
-correct, the bootstrap nominal p-values would be Uniform(0,1) = Beta(1,1);
-instead, a `Beta(a, b)` is fit to them by maximum likelihood (with a
-method-of-moments fallback), capturing any miscalibration, and the observed
-nominal p-value is evaluated under the fitted Beta's CDF. The result is a
-smooth p-value that extrapolates below 1/B through the parametric form --
-exactly how FastQTL extrapolates beyond its permutation count, applied here
-to the score-bootstrap distribution. Returns `NaN` if the fit is degenerate.
-"""
-function beta_approx_pvalue(stat, boot, stattype, q::Int; dof_r::Real = 0)
-
-    tonominal = if stattype == "z"
-        x -> 2 * ccdf(Normal(), abs(x))
-    elseif stattype == "t"
-        x -> 2 * ccdf(TDist(dof_r), abs(x))
-    elseif stattype == "F"
-        x -> ccdf(FDist(q, dof_r), x)
-    elseif stattype == "χ²"
-        x -> ccdf(Chisq(q), x)
-    else
-        throw(ArgumentError("unknown statistic type \"$stattype\" (expected z, t, χ² or F)"))
-    end
-
-    ps = clamp.(tonominal.(boot), 1e-12, 1 - 1e-12)
-
-    bfit = try
-        fit_mle(Beta, ps)
-    catch
-        # Method-of-moments fallback (also FastQTL's starting values)
-        m, v = mean(ps), var(ps)
-        (v <= 0 || v >= m * (1 - m)) && return NaN
-        k = m * (1 - m) / v - 1
-        Beta(max(m * k, 1e-8), max((1 - m) * k, 1e-8))
-    end
-
-    return cdf(bfit, min(tonominal(stat), 1.0))
-
-end
-
-
-"""
     crvetest(R, r; resp, scores, betas, A, clustid, small = false)
 
 Analytical CRVE score (Lagrange multiplier) test via
@@ -323,6 +274,19 @@ function _cluster_score_sums(scores::AbstractMatrix, clustid::AbstractVector{<:I
 
 end
 
+
+# Ingredients of the marginal single-term model for tested term k (null terms plus
+# term k, see `crve_percomponent`), derived from those of the full model: the kept
+# columns, the 1-row restriction and the inverse information. Dropping rows/columns J
+# of H = A⁻¹ gives (H[keep, keep])⁻¹ = A[keep, keep] - A[keep, J] A[J, J]⁻¹ A[J, keep].
+function _marginal_model(R::AbstractMatrix, A::AbstractMatrix, k::Integer)
+
+    keep = .!vec(any(R, dims = 1)) .| Bool.(R[k, :])
+    J = .!keep
+    Ak = A[keep, keep] - A[keep, J] * (A[J, J] \ A[J, keep])
+    return keep, R[k:k, keep], (Ak + Ak') / 2
+
+end
 
 """
     crve_percomponent(R, A, Sg, clustshare; small = false, nobs = 0) -> Vector{Float64}

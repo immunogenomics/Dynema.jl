@@ -209,7 +209,7 @@ function parse_commandline()
             help = "Comma-separated cell-state/context column names in --meta (e.g. C1,C2,C3) to include as G-by-context interaction terms; their main effects are added to the model automatically. Required (and must be non-empty) when --effect includes interaction/total -- never defaulted or guessed. Optional with a standalone --effect main: if given, the interaction terms are added to the formula (adjusted for) but not tested. Contexts you only want to adjust for (no interaction) belong in --covariates."
             default = nothing
         "--boot"
-            help = "Also compute bootstrap p-values via adaptive score bootstrapping (recommended for small or imbalanced cohorts). Adds two columns: p_boot, the empirical bootstrap p-value (floored at ~2/B), and p_boot_approx, a FastQTL-style beta approximation fitted to the bootstrap distribution that extrapolates smoothly below that floor. Uses the optional WildBootTests package, installed automatically into the bin/ environment on first use."
+            help = "Also compute bootstrap p-values via adaptive score bootstrapping (recommended for small or imbalanced cohorts). Adds the column p_boot, the empirical bootstrap p-value (floored at ~2/B), and, for multi-context interaction tests, one p_boot_<context> column per context (see --per-context). Uses the optional WildBootTests package, installed automatically into the bin/ environment on first use."
             action = :store_true
         "--B"
             help = "Comma-separated adaptive bootstrap iteration schedule. Only used with --boot."
@@ -221,7 +221,7 @@ function parse_commandline()
             default = "equaltail"
             range_tester = x -> x in ("equaltail", "symmetric")
         "--small"
-            help = "Apply a small-sample correction to ALL analytical and bootstrap results (default: off). With --small: the cluster-robust (donor-clustered) variance is inflated by G/(G-1) (G = number of donors), the statistic is rescaled accordingly, and p-values use Student's t with G-1 df for single-term tests (summary column 't' instead of 'z') or an F distribution with (q, G-1) df for joint tests (column 'F' instead of 'χ²'). Bootstrap statistics use the same correction (p_boot, being rank-based, is unaffected by the rescaling; p_boot_approx uses the t/F reference), and the reported standard errors (se, se_wald_<term>) include the same factor. Mirrors WildBootTests.jl's small = true. Recommended for cohorts with few donors."
+            help = "Apply a small-sample correction to ALL analytical and bootstrap results (default: off). With --small: the cluster-robust (donor-clustered) variance is inflated by G/(G-1) (G = number of donors), the statistic is rescaled accordingly, and p-values use Student's t with G-1 df for single-term tests (summary column 't' instead of 'z') or an F distribution with (q, G-1) df for joint tests (column 'F' instead of 'χ²'). Bootstrap statistics use the same correction (p_boot, being rank-based, is unaffected by the rescaling), and the reported standard errors (se, se_wald_<term>) include the same factor. Mirrors WildBootTests.jl's small = true. Recommended for cohorts with few donors."
             action = :store_true
         "--no-hotelling"
             help = "Disable the default finite-sample correction of multi-context (joint, q > 1) analytical p-values. By default (one-way donor clustering) the joint statistic is referred to an approximate-Hotelling F with constant df eta = G-1 (G = number of donors): F = chi2 (G-q) / (G q) ~ F(q, G-q), instead of chi2(q). The joint F is the same with and without --small (the small-sample variance scaling G/(G-1) is already contained in it; --small then only affects single-term tests and the bootstrap). The reported joint statistic is this Hotelling F (summary column 'F', also without --small); single-term tests, per-context p-values and p_boot are unaffected. Skipped automatically (with a warning) when G <= q. With --no-hotelling the plain chi2(q) (or, with --small, F(q, G-1)) reference is used."
@@ -232,7 +232,7 @@ function parse_commandline()
             default = "lead"
             range_tester = x -> x in ("all", "none", "lead")
         "--per-context"
-            help = "For multi-context interaction tests (--effect interaction with 2+ --interaction-with contexts): also report a marginal 1-df p-value column per tested context (p_<context>), computed from the same per-variant null fit and cluster-robust covariance as the joint test -- no extra model fitting. Each accounts for the main effects of all contexts but not for the other G x context interactions (as in a single-context run with the other contexts as covariates); with correlated contexts a true effect in one context also shows up in the others' p-values, so the joint p-value remains the primary inference. Ignored for main/total effects and single-context interaction tests. With --boot, the bootstrap p-values (p_boot, p_boot_approx) always refer to the joint test; per-context p-values are analytical only. Default: true (pass '--per-context false' to omit the columns)."
+            help = "For multi-context interaction tests (--effect interaction with 2+ --interaction-with contexts): also report a marginal 1-df p-value column per tested context (p_<context>), computed from the same per-variant null fit and cluster-robust covariance as the joint test -- no extra model fitting. Each accounts for the main effects of all contexts but not for the other G x context interactions (as in a single-context run with the other contexts as covariates); with correlated contexts a true effect in one context also shows up in the others' p-values, so the joint p-value remains the primary inference. Ignored for main/total effects and single-context interaction tests. With --boot, p_boot refers to the joint test and each context also gets a bootstrap p-value of its marginal test (p_boot_<context>), at the cost of one more bootstrap per context. Default: true (pass '--per-context false' to omit the columns)."
             arg_type = Bool
             default = true
         "--threads"
@@ -642,13 +642,12 @@ function run_map(args; term_size = displaysize(stdout))
                 stat_type = statcol === nothing ? missing : statcol,
                 lead_stat = statcol === nothing ? missing : df[li, statcol],
                 lead_p = df.p[li],
-                lead_p_boot = "p_boot" in names(df) ? df.p_boot[li] : missing,
-                lead_p_boot_approx = "p_boot_approx" in names(df) ? df.p_boot_approx[li] : missing),
+                lead_p_boot = "p_boot" in names(df) ? df.p_boot[li] : missing),
                 lead_estimates(df, li), (out_file = path,))
         catch
             return merge(base, (n_variants = missing, lead_variant = missing, lead_pos = missing,
                 stat_type = missing, lead_stat = missing, lead_p = missing,
-                lead_p_boot = missing, lead_p_boot_approx = missing, out_file = path))
+                lead_p_boot = missing, out_file = path))
         end
     end
 
@@ -813,8 +812,7 @@ function run_map(args; term_size = displaysize(stdout))
                     stat_type = statcol,
                     lead_stat = summ[li, statcol],
                     lead_p = summ.p[li],
-                    lead_p_boot = "p_boot" in names(summ) ? summ.p_boot[li] : missing,
-                    lead_p_boot_approx = "p_boot_approx" in names(summ) ? summ.p_boot_approx[li] : missing),
+                    lead_p_boot = "p_boot" in names(summ) ? summ.p_boot[li] : missing),
                     lead_estimates(summ, li), (out_file = outpath,)))
             catch err
                 # Single gene + single effect: fail loudly (rethrown again by
@@ -828,7 +826,7 @@ function run_map(args; term_size = displaysize(stdout))
                     tss = g.tss,
                     n_variants = missing, lead_variant = missing, lead_pos = missing,
                     stat_type = missing, lead_stat = missing, lead_p = missing,
-                    lead_p_boot = missing, lead_p_boot_approx = missing, out_file = missing))
+                    lead_p_boot = missing, out_file = missing))
             end
         end
 
@@ -865,7 +863,7 @@ function run_map(args; term_size = displaysize(stdout))
                     tss = g.tss,
                     n_variants = missing, lead_variant = missing, lead_pos = missing,
                     stat_type = missing, lead_stat = missing, lead_p = missing,
-                    lead_p_boot = missing, lead_p_boot_approx = missing, out_file = missing))
+                    lead_p_boot = missing, out_file = missing))
             end
         end
     end
