@@ -215,9 +215,11 @@ One row per cis variant, with these columns:
   it is the upper-tail χ²(*q*) (or F(*q*, *G* − 1) with `--small`).
 - `p_<context>` (e.g. `p_CV1`, `p_CV2`, ...) -- only for multi-context
   interaction tests (on by default; `--per-context false` to omit):
-  per-context 1-df *p*-values decomposing the joint statistic, computed
-  from the same null fit and cluster-robust covariance. They show which
-  context(s) drive a joint signal.
+  marginal per-context 1-df *p*-values, computed from the same null fit and
+  cluster-robust covariance. Each accounts for the main effects of all
+  contexts but not for the other G × context interactions, as if only that
+  interaction had been tested. With correlated contexts, one true
+  interaction can make several of them small.
 - `p_boot`, `p_boot_approx` -- only with `--boot`: the wild score bootstrap
   *p*-value and its beta-distribution-smoothed version (useful when the
   true *p* is below the resolution of the bootstrap replicates). 

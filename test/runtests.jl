@@ -100,7 +100,14 @@ end
         @test j1.pk ≈ crve_percomponent(R2, A, Sg, share; small = true, nobs = nobs)
         @test j0.pk ≈ crve_percomponent(R2, A, Sg, share)
         @test all(j1.pk .>= j0.pk)
-        @test j1.pk[2] ≈ 2 * ccdf(TDist(G - 1), abs(j1.beta[2] / j1.se[2]))
+        # ... and are marginal: identical to the 1-df test in the model without the
+        # other tested term (its row/column dropped from the information matrix)
+        H = inv(A)
+        for (k, keep) in ((1, [1, 2, 3]), (2, [1, 2, 4])), (j, small) in ((j0, false), (j1, true))
+            m = crvetest_direct(BitMatrix([0 0 1]), inv(H[keep, keep]), Sg[:, keep], share;
+                                small = small, nobs = nobs)
+            @test j.pk[k] ≈ m.p
+        end
     end
 
     @testset "hotelling_pvalue / crvetest_direct(hotelling = true)" begin
@@ -272,6 +279,30 @@ end
         @test j1n.p ≈ ccdf.(FDist(2, G - 1), j1n.F)
         # univariate tests keep their references regardless of the flag
         @test i0.p ≈ get_summary(runi(false; hotelling = false)).p
+    end
+
+    @testset "map_locus: p_<context> equals the single-context test" begin
+        rng = MersenneTwister(21)
+        G, per, nv = 20, 40, 2
+        didx = repeat(1:G, inner = per); n = length(didx)
+        donor = string.("d", didx)
+        geno = Float64.(rand(rng, 0:2, G, nv)[didx, :])
+        c1 = randn(rng, n); c2 = 0.8 .* c1 .+ 0.6 .* randn(rng, n); c3 = randn(rng, n)
+        μ = exp.(0.2 .+ 0.1 .* geno[:, 1] .+ 0.15 .* c1 .* geno[:, 1] .+ (0.2 .* randn(rng, G))[didx])
+        y = Float64[rand(rng, Poisson(m)) for m in μ]
+        meta = DataFrame(C1 = c1, C2 = c2, C3 = c3)
+        run(f, t; kw...) = get_summary(map_locus(f; pheno = y, geno = geno, meta = meta,
+                                       groups = donor, termtest = t, betas = :none, kw...))
+        full = @formula(0 ~ 1 + G + C1 + C2 + C3 + G & C1 + G & C2 + G & C3)
+        for small in (false, true)
+            joint = run(full, ["G & C1", "G & C2", "G & C3"]; small = small)
+            s1 = run(@formula(0 ~ 1 + G + C1 + C2 + C3 + G & C1), "G & C1"; small = small)
+            s2 = run(@formula(0 ~ 1 + G + C1 + C2 + C3 + G & C2), "G & C2"; small = small)
+            s3 = run(@formula(0 ~ 1 + G + C1 + C2 + C3 + G & C3), "G & C3"; small = small)
+            @test joint.p_C1 ≈ s1.p rtol = 1e-5
+            @test joint.p_C2 ≈ s2.p rtol = 1e-5
+            @test joint.p_C3 ≈ s3.p rtol = 1e-5
+        end
     end
 
     # Private TBRU regression test: local-only
